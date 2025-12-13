@@ -6,6 +6,7 @@ import { ChatboxAIAPIError } from 'src/shared/models/errors'
 import { sequenceMessages } from 'src/shared/utils/message'
 import { getModelSettings } from 'src/shared/utils/model_settings'
 import { createModelDependencies } from '@/adapters'
+import platform from '@/platform'
 import * as settingActions from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import type { ModelInterface, OnResultChange, OnResultChangeWithCancel } from '../../../shared/models/types'
@@ -169,6 +170,27 @@ export async function streamText(
     }
 
     const coreMessages = await convertToModelMessages(messages, { modelSupportVision: model.isSupportVision() })
+
+    // Always search knowledge base when one is attached
+    if (knowledgeBase) {
+      const knowledgeBaseController = platform.getKnowledgeBaseController()
+      const lastMessage = messages[messages.length - 1]
+      const userQuery = lastMessage?.contentParts?.find(p => p.type === 'text')?.text || ''
+      const searchResults = await knowledgeBaseController.search(knowledgeBase.id, userQuery)
+      
+      if (searchResults && searchResults.length > 0) {
+        return handleSearchResult(
+          { query: userQuery, searchResults, type: 'knowledge_base' },
+          'query_knowledge_base',
+          model,
+          messages,
+          coreMessages,
+          controller,
+          onResultChange,
+          params
+        )
+      }
+    }
 
     if (kbNotSupported || webNotSupported) {
       // 当两个功能都启用且都不支持工具调用时，使用组合搜索

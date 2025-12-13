@@ -157,7 +157,18 @@ export async function combinedSearchByPromptEngineering(
   signal?: AbortSignal
 ) {
   const language = settingActions.getLanguage()
-  const systemPrompt = promptFormat.constructCombinedSearchAction(language, !!knowledgeBaseId)
+  
+  // If knowledge base is attached, always search it with the user's last message
+  if (knowledgeBaseId) {
+    const knowledgeBaseController = platform.getKnowledgeBaseController()
+    const lastMessage = messages[messages.length - 1]
+    const userQuery = lastMessage ? getMessageText(lastMessage) : ''
+    const searchResults = await knowledgeBaseController.search(knowledgeBaseId, userQuery)
+    return { query: userQuery, searchResults, type: 'knowledge_base' as const }
+  }
+  
+  // Only use AI decision for web search when no knowledge base is attached
+  const systemPrompt = promptFormat.constructCombinedSearchAction(language, false)
   const result = await generateText(
     model,
     sequenceMessages([
@@ -176,11 +187,6 @@ export async function combinedSearchByPromptEngineering(
   }>(result)
   
   if (searchAction) {
-    if (searchAction.action === 'search_knowledge_base' && knowledgeBaseId) {
-      const knowledgeBaseController = platform.getKnowledgeBaseController()
-      const searchResults = await knowledgeBaseController.search(knowledgeBaseId, searchAction.query)
-      return { query: searchAction.query, searchResults, type: 'knowledge_base' as const }
-    }
     if (searchAction.action === 'search_web') {
       const { searchResults } = await webSearchExecutor({ query: searchAction.query }, { abortSignal: signal })
       return { query: searchAction.query, searchResults, type: 'web' as const }

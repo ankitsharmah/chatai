@@ -645,6 +645,7 @@ export type FileMeta = {
   path: string
   type: string
   size: number
+  content?: string // For web platform: file content as text
 }
 
 export * from './types/session'

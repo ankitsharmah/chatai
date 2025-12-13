@@ -6,6 +6,7 @@ import { parseLocale } from '@/i18n/parser'
 import { getBrowser, getOS } from '../packages/navigator'
 import type { Platform, PlatformType } from './interfaces'
 import type { KnowledgeBaseController } from './knowledge-base/interface'
+import WebKnowledgeBaseController from './knowledge-base/web-controller'
 import { IndexedDBStorage } from './storages'
 import WebExporter from './web_exporter'
 import { parseTextFileLocally } from './web_platform_utils'
@@ -14,6 +15,8 @@ export default class WebPlatform extends IndexedDBStorage implements Platform {
   public type: PlatformType = 'web'
 
   public exporter = new WebExporter()
+
+  private _kbController?: WebKnowledgeBaseController
 
   public async getVersion(): Promise<string> {
     return 'web'
@@ -152,7 +155,10 @@ export default class WebPlatform extends IndexedDBStorage implements Platform {
   }
 
   public getKnowledgeBaseController(): KnowledgeBaseController {
-    throw new Error('Method not implemented.')
+    if (!this._kbController) {
+      this._kbController = new WebKnowledgeBaseController()
+    }
+    return this._kbController
   }
 
   public minimize() {

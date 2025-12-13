@@ -238,6 +238,7 @@
     "js-base64": "^3.7.7",
     "js-tiktoken": "^1.0.7",
     "linkedom": "^0.18.5",
+    "list": "^2.0.19",
     "localforage": "^1.10.0",
     "lodash": "^4.17.21",
     "lucide-react": "^0.419.0",
@@ -249,6 +250,7 @@
     "optics-ts": "^2.4.0",
     "p-map": "^7.0.3",
     "p-timeout": "^6.1.4",
+    "pdfjs-dist": "^5.4.394",
     "photoswipe": "^5.4.4",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
@@ -275,6 +277,7 @@
     "tailwindcss-animate": "^1.0.7",
     "uuid": "^9.0.0",
     "web-vitals": "^2.1.4",
+    "xlsx": "^0.18.5",
     "zod": "^4.0.17",
     "zustand": "^5.0.6"
   },

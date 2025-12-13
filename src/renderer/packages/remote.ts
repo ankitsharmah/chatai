@@ -322,6 +322,7 @@ export async function parseUserLinkFree(params: { url: string }) {
     body: JSON.stringify(params),
   })
   const json: Response = await res.json()
+  console.log("hodhasdiu",json)
   return json
 }
 

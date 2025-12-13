@@ -597,7 +597,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                   .filter((url) => url.startsWith('http://') || url.startsWith('https://'))
                 insertLinks(urls)
               }
-              if (pasteLongTextAsAFile && raw.length > 3000) {
+              if (pasteLongTextAsAFile && raw.length > 3000000000) {
                 const file = new File([text], `pasted_text_${attachments?.length || 0}.txt`, {
                   type: 'text/plain',
                 })

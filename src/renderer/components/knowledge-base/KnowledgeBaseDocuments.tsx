@@ -133,9 +133,12 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
       console.log(`[Upload] Corrected MIME type for ${file.name}: "${file.type}" -> "${mimeType}"`)
     }
 
+    // On web platform, file.path is undefined, so we generate a unique path
+    const filePath = file.path || `web-upload-${Date.now()}-${file.name}`
+
     return {
       name: file.name,
-      path: file.path,
+      path: filePath,
       type: mimeType,
       size: file.size,
     }
@@ -207,21 +210,280 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
     }
   }, [knowledgeBase?.visionModel])
 
+  // Parse PDF file to text using pdf.js
+  const parsePdfToText = React.useCallback(async (file: File): Promise<string> => {
+    try {
+      // Dynamic import of pdfjs-dist
+      const pdfjsLib = await import('pdfjs-dist')
+      
+      // Use the bundled worker from node_modules - use unpkg CDN which is more reliable
+      pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`
+      
+      const arrayBuffer = await file.arrayBuffer()
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise
+      
+      const textParts: string[] = []
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i)
+        const textContent = await page.getTextContent()
+        const pageText = textContent.items
+          .filter((item: any) => 'str' in item)
+          .map((item: any) => item.str)
+          .join(' ')
+        textParts.push(pageText)
+      }
+      
+      const result = textParts.join('\n\n').trim()
+      if (!result) {
+        throw new Error('No text content extracted from PDF')
+      }
+      return result
+    } catch (error) {
+      console.error('[Upload] PDF parsing failed:', error)
+      throw new Error(`Failed to parse PDF: ${(error as Error).message}`)
+    }
+  }, [])
+
+  // Parse Excel file to text with row-based natural language format
+  const parseExcelToText = React.useCallback(async (file: File): Promise<string> => {
+    try {
+      const XLSX = await import('xlsx')
+      const arrayBuffer = await file.arrayBuffer()
+      const workbook = XLSX.read(arrayBuffer, { type: 'array' })
+      
+      const textParts: string[] = []
+      
+      for (const sheetName of workbook.SheetNames) {
+        const worksheet = workbook.Sheets[sheetName]
+        
+        // Convert to JSON to get structured data with headers
+        const jsonData = XLSX.utils.sheet_to_json(worksheet, { header: 1 }) as any[][]
+        
+        if (jsonData.length === 0) continue
+        
+        // First row is headers
+        const headers = jsonData[0] as string[]
+        const dataRows = jsonData.slice(1)
+        
+        if (headers.length === 0 || dataRows.length === 0) {
+          // Fallback to CSV if no structured data
+          const csvContent = XLSX.utils.sheet_to_csv(worksheet)
+          if (csvContent.trim()) {
+            textParts.push(`=== Sheet: ${sheetName} ===\n${csvContent}`)
+          }
+          continue
+        }
+        
+        textParts.push(`=== Sheet: ${sheetName} ===`)
+        textParts.push(`Columns: ${headers.join(', ')}`)
+        textParts.push(`Total rows: ${dataRows.length}`)
+        textParts.push('')
+        
+        // Convert each row to natural language format
+        // This makes embeddings much more searchable!
+        for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex++) {
+          const row = dataRows[rowIndex]
+          if (!row || row.every(cell => cell === null || cell === undefined || cell === '')) continue
+          
+          // Create a natural language description of the row
+          const rowParts: string[] = []
+          for (let colIndex = 0; colIndex < headers.length; colIndex++) {
+            const header = headers[colIndex]
+            const value = row[colIndex]
+            if (header && value !== null && value !== undefined && value !== '') {
+              rowParts.push(`${header}: ${value}`)
+            }
+          }
+          
+          if (rowParts.length > 0) {
+            // Format: "Row 1: Tool Number: T001, Defect: 5, OK Parts: 1000, Date: 2024-01-15"
+            textParts.push(`Row ${rowIndex + 1}: ${rowParts.join(', ')}`)
+          }
+        }
+      }
+      
+      const result = textParts.join('\n').trim()
+      if (!result) {
+        throw new Error('No text content extracted from Excel file')
+      }
+      console.log(`[Upload] Excel parsed: ${workbook.SheetNames.length} sheets, ${result.length} characters`)
+      console.log(`[Upload] Sample output:\n${result.substring(0, 500)}...`)
+      return result
+    } catch (error) {
+      console.error('[Upload] Excel parsing failed:', error)
+      throw new Error(`Failed to parse Excel: ${(error as Error).message}`)
+    }
+  }, [])
+
+  // Read file content as text for web platform
+  const readFileAsText = React.useCallback(async (file: File): Promise<string | undefined> => {
+    const fileName = file.name.toLowerCase()
+    
+    // Check if it's a PDF
+    if (file.type === 'application/pdf' || fileName.endsWith('.pdf')) {
+      console.log(`[Upload] Parsing PDF file: ${file.name}`)
+      try {
+        const text = await parsePdfToText(file)
+        console.log(`[Upload] PDF parsed successfully: ${text.length} characters`)
+        return text
+      } catch (error) {
+        console.error(`[Upload] Failed to parse PDF ${file.name}:`, error)
+        return undefined
+      }
+    }
+    
+    // Check if it's an Excel file
+    const excelTypes = [
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', // .xlsx
+      'application/vnd.ms-excel', // .xls
+    ]
+    const excelExtensions = ['.xlsx', '.xls']
+    const isExcelFile = excelTypes.includes(file.type) || excelExtensions.some(ext => fileName.endsWith(ext))
+    
+    if (isExcelFile) {
+      console.log(`[Upload] Parsing Excel file: ${file.name}`)
+      try {
+        const text = await parseExcelToText(file)
+        console.log(`[Upload] Excel parsed successfully: ${text.length} characters`)
+        return text
+      } catch (error) {
+        console.error(`[Upload] Failed to parse Excel ${file.name}:`, error)
+        return undefined
+      }
+    }
+    
+    // Check if it's a CSV file - parse with headers for better search
+    if (file.type === 'text/csv' || fileName.endsWith('.csv')) {
+      console.log(`[Upload] Parsing CSV file with headers: ${file.name}`)
+      try {
+        const text = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(reader.result as string)
+          reader.onerror = () => reject(reader.error)
+          reader.readAsText(file)
+        })
+        
+        // Parse CSV and convert to natural language format
+        const lines = text.split('\n').filter(line => line.trim())
+        if (lines.length === 0) return text
+        
+        // First line is headers
+        const headers = lines[0].split(',').map(h => h.trim().replace(/^["']|["']$/g, ''))
+        const dataRows = lines.slice(1)
+        
+        if (headers.length === 0 || dataRows.length === 0) {
+          return text // Return raw text if no structured data
+        }
+        
+        const textParts: string[] = []
+        textParts.push(`CSV File: ${file.name}`)
+        textParts.push(`Columns: ${headers.join(', ')}`)
+        textParts.push(`Total rows: ${dataRows.length}`)
+        textParts.push('')
+        
+        // Convert each row to natural language format
+        for (let rowIndex = 0; rowIndex < dataRows.length; rowIndex++) {
+          const row = dataRows[rowIndex]
+          const values = row.split(',').map(v => v.trim().replace(/^["']|["']$/g, ''))
+          
+          const rowParts: string[] = []
+          for (let colIndex = 0; colIndex < headers.length; colIndex++) {
+            const header = headers[colIndex]
+            const value = values[colIndex]
+            if (header && value !== undefined && value !== '') {
+              rowParts.push(`${header}: ${value}`)
+            }
+          }
+          
+          if (rowParts.length > 0) {
+            textParts.push(`Row ${rowIndex + 1}: ${rowParts.join(', ')}`)
+          }
+        }
+        
+        const result = textParts.join('\n')
+        console.log(`[Upload] CSV parsed to natural language: ${result.length} characters`)
+        console.log(`[Upload] Sample output:\n${result.substring(0, 500)}...`)
+        return result
+      } catch (error) {
+        console.error(`[Upload] Failed to parse CSV ${file.name}:`, error)
+        return undefined
+      }
+    }
+    
+    // Text-based files
+    const textTypes = [
+      'text/plain',
+      'text/markdown',
+      'text/csv',
+      'application/json',
+      'text/html',
+      'text/xml',
+      'application/xml',
+    ]
+    
+    const textExtensions = [
+      '.txt', '.md', '.markdown', '.csv', '.json', 
+      '.html', '.htm', '.xml', '.rtf', '.log',
+      '.js', '.ts', '.jsx', '.tsx', '.css', '.scss',
+      '.py', '.java', '.c', '.cpp', '.h', '.hpp',
+      '.go', '.rs', '.rb', '.php', '.swift', '.kt'
+    ]
+    
+    const isTextFile = textTypes.some(t => file.type.includes(t)) || 
+      textExtensions.some(ext => fileName.endsWith(ext))
+    
+    if (!isTextFile) {
+      console.log(`[Upload] File ${file.name} is not a supported text file, skipping content read`)
+      return undefined
+    }
+    
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.onerror = () => reject(reader.error)
+      reader.readAsText(file)
+    })
+  }, [parsePdfToText, parseExcelToText])
+
   // Handle file upload (shared logic)
   const uploadFiles = React.useCallback(
     async (files: FileList) => {
       if (!knowledgeBase?.id || !files.length) return
 
       console.log(`[Upload] Starting upload for ${files.length} files.`)
+      console.log(`[Upload] Platform type: ${platform.type}`)
 
       try {
         const knowledgeBaseController = platform.getKnowledgeBaseController()
+        const isWebPlatform = platform.type === 'web'
+        console.log(`[Upload] isWebPlatform: ${isWebPlatform}`)
 
-        // Process and correct MIME types for all files
+        // Process and correct MIME types for all files, read content for web
         const correctedFiles: FileMeta[] = []
         for (let i = 0; i < files.length; i++) {
           const file = files[i]
+          console.log(`[Upload] Processing file ${i}: ${file.name}, type: ${file.type}, size: ${file.size}`)
           const correctedFile = correctMimeType(file)
+          console.log(`[Upload] Corrected file path: ${correctedFile.path}`)
+          
+          // For web platform, read file content
+          if (isWebPlatform) {
+            try {
+              console.log(`[Upload] Reading content for ${file.name}...`)
+              const content = await readFileAsText(file)
+              if (content) {
+                correctedFile.content = content
+                console.log(`[Upload] ✅ Read content for ${file.name}: ${content.length} characters`)
+                console.log(`[Upload] Content preview: ${content.substring(0, 200)}...`)
+              } else {
+                console.warn(`[Upload] ⚠️ No content returned for ${file.name}`)
+              }
+            } catch (err) {
+              console.warn(`[Upload] ❌ Could not read content for ${file.name}:`, err)
+            }
+          }
+          
+          console.log(`[Upload] File ready: ${correctedFile.name}, content: ${correctedFile.content ? correctedFile.content.length + ' chars' : 'NO CONTENT'}`)
           correctedFiles.push(correctedFile)
 
           console.log(`[Upload] File ${i + 1}/${files.length}: ${file.name} (${correctedFile.type})`)
@@ -297,7 +559,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         )
       }
     },
-    [knowledgeBase?.id, knowledgeBase?.name, correctMimeType, refetch, refetchCount, invalidateFiles, isExpanded, t]
+    [knowledgeBase?.id, knowledgeBase?.name, correctMimeType, readFileAsText, refetch, refetchCount, invalidateFiles, isExpanded, t]
   )
 
   // Validate file type against supported types
