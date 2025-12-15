@@ -70,3 +70,20 @@ export function getAutoGenerateTitle() {
 export function getExtensionSettings() {
   return settingsStore.getState().extension
 }
+
+// Database Query Settings
+export function getDatabaseQuerySettings() {
+  return settingsStore.getState().databaseQuery
+}
+
+export function isDatabaseQueryEnabled() {
+  const settings = getDatabaseQuerySettings()
+  return settings?.enabled ?? false
+}
+
+export function setDatabaseQueryEnabled(enabled: boolean) {
+  const current = settingsStore.getState().databaseQuery || { enabled: false }
+  settingsStore.setState({
+    databaseQuery: { ...current, enabled },
+  })
+}

@@ -7,6 +7,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconCircleDottedLetterM,
+  IconDatabase,
   IconKeyboard,
   IconMessages,
   IconWorldWww
@@ -55,6 +56,11 @@ const ITEMS = [
         },
       ]
     : []),
+  {
+    key: 'database',
+    label: 'Database Query',
+    icon: <IconDatabase className="w-full h-full" />,
+  },
   {
     key: 'chat',
     label: 'Chat Settings',

@@ -204,6 +204,22 @@ const MCPSettingsSchema = z.object({
   enabledBuiltinServers: z.array(z.string()),
 })
 
+// Database Query Settings Schema
+const DatabaseSettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  mongodb: z.object({
+    enabled: z.boolean().default(false),
+    uri: z.string().optional(),
+    database: z.string().optional(),
+  }).optional(),
+  influxdb: z.object({
+    enabled: z.boolean().default(false),
+    url: z.string().optional(),
+    org: z.string().optional(),
+    bucket: z.string().optional(),
+  }).optional(),
+})
+
 export enum Theme {
   Dark,
   Light,
@@ -318,6 +334,7 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
 
   extension: ExtensionSettingsSchema,
   mcp: MCPSettingsSchema,
+  databaseQuery: DatabaseSettingsSchema.optional(),
 })
 
 // TODO: provider的 base info 和 settings混在一起了，可以考虑像 session settings 和 global settings一样拆开

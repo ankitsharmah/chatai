@@ -139,6 +139,15 @@ export function settings(): Settings {
       servers: [],
       enabledBuiltinServers: [],
     },
+    databaseQuery: {
+      enabled: false,
+      mongodb: {
+        enabled: true,
+      },
+      influxdb: {
+        enabled: true,
+      },
+    },
   }
 }
 

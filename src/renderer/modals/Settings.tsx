@@ -12,6 +12,7 @@ import clsx from 'clsx'
 import { type FC, useCallback, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import SettingsKnowledgeBaseRouteComponent from '@/components/knowledge-base/KnowledgeBase'
+import SettingsDatabaseRouteComponent from '@/components/DatabaseSettings'
 import { ScalableIcon } from '@/components/ScalableIcon'
 import { getThemeDesign } from '@/hooks/useAppTheme'
 import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
@@ -163,6 +164,12 @@ const SettingsKnowledgeBaseRoute = createRoute({
   getParentRoute: () => RootRoute,
 })
 
+const SettingsDatabaseRoute = createRoute({
+  component: SettingsDatabaseRouteComponent,
+  path: '/settings/database',
+  getParentRoute: () => RootRoute,
+})
+
 const SettingsHotkeysRoute = createRoute({
   component: SettingsHotkeysRouteComponent,
   path: '/settings/hotkeys',
@@ -212,6 +219,7 @@ const routeTree = RootRoute.addChildren([
   SettingsWebSearchRoute,
   SettingsMcpRoute,
   SettingsKnowledgeBaseRoute,
+  SettingsDatabaseRoute,
   SettingsHotkeysRoute,
   SettingsDefaultModelsRoute,
   SettingsProviderRouteRoute,

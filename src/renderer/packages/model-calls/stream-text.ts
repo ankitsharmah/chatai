@@ -32,6 +32,7 @@ import {
   searchByPromptEngineering,
   webSearchTool,
 } from './tools'
+import { handleDatabaseQuery, constructMessagesWithDatabaseResults } from './database-integration'
 
 /**
  * 处理搜索结果并返回模型响应的通用函数
@@ -170,6 +171,40 @@ export async function streamText(
     }
 
     const coreMessages = await convertToModelMessages(messages, { modelSupportVision: model.isSupportVision() })
+
+    // Check if database query is enabled and handle machine data queries
+    if (settingActions.isDatabaseQueryEnabled()) {
+      try {
+        const dbResult = await handleDatabaseQuery(model, messages)
+        if (dbResult && dbResult.searchResults.length > 0) {
+          const toolCallPart: MessageToolCallPart = {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: `database_query_${uniqueId()}`,
+            toolName: 'query_machine_database',
+            args: { query: dbResult.query },
+            result: dbResult,
+          }
+          onResultChange({ contentParts: [toolCallPart] })
+
+          const messagesWithResults = constructMessagesWithDatabaseResults(messages, dbResult.searchResults)
+          return model.chat(await convertToModelMessages(messagesWithResults), {
+            signal: controller.signal,
+            onResultChange: (data) => {
+              if (data.contentParts) {
+                onResultChange({ ...data, contentParts: [toolCallPart, ...data.contentParts] })
+              } else {
+                onResultChange(data)
+              }
+            },
+            providerOptions: params.providerOptions,
+          })
+        }
+      } catch (error) {
+        console.error('Database query failed:', error)
+        // Continue with normal flow if database query fails
+      }
+    }
 
     // Always search knowledge base when one is attached
     if (knowledgeBase) {

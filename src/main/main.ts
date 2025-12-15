@@ -39,6 +39,9 @@ if (!(process.platform === 'win32' && process.arch === 'arm64')) {
   import('./knowledge-base')
 }
 
+// Initialize database query module for MongoDB and InfluxDB
+import('./database-query/init')
+
 // 这行代码是解决 Windows 通知的标题和图标不正确的问题，标题会错误显示成 electron.app.Chatbox
 // 参考：https://stackoverflow.com/questions/65859634/notification-from-electron-shows-electron-app-electron
 if (process.platform === 'win32') {

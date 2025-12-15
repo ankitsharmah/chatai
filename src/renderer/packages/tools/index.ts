@@ -15,6 +15,11 @@ export function getToolName(toolName: string): string {
     edit_file: t('Edit File'),
     delete_file: t('Delete File'),
     parse_link: t('Parse Link'),
+    // Database query tools
+    query_mongodb: t('Query MongoDB'),
+    query_influxdb: t('Query InfluxDB'),
+    get_database_schema: t('Get Database Schema'),
+    query_machine_database: t('Query Machine Database'),
   }
 
   return toolNames[toolName] || toolName
