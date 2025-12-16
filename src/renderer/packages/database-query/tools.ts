@@ -1,5 +1,6 @@
 import { tool } from 'ai'
 import { z } from 'zod'
+import { databaseAPI, type QueryResult as APIQueryResult } from './api-client'
 
 // Database schema type for AI context
 export interface DatabaseSchema {
@@ -34,20 +35,49 @@ export interface QueryResult {
   executionTime: number
 }
 
-// Get database schema from main process
+// Get database schema from HTTP API backend
 export async function getDatabaseSchema(): Promise<DatabaseSchema | null> {
   try {
-    if (window.electronAPI?.invoke) {
-      return await window.electronAPI.invoke('db:getSchema')
+    // Check if backend server is running
+    const isRunning = await databaseAPI.isServerRunning()
+    if (!isRunning) {
+      console.log('Database backend server is not running')
+      return null
     }
-    return null
+
+    // Fetch schemas from backend
+    const [mongoSchema, influxSchema] = await Promise.all([
+      databaseAPI.getMongoDBSchema(),
+      databaseAPI.getInfluxDBSchema(),
+    ])
+
+    return {
+      mongodb: {
+        collections: mongoSchema.collections.map((col) => ({
+          name: col.name,
+          sampleFields: col.fields,
+          description: `${col.documentCount} documents`,
+        })),
+      },
+      influxdb: {
+        measurements: influxSchema.measurements.map((m) => ({
+          name: m,
+          tags: [],
+          fields: [],
+        })),
+      },
+      config: {
+        mongodbEnabled: mongoSchema.success && mongoSchema.collections.length > 0,
+        influxdbEnabled: influxSchema.success && influxSchema.measurements.length > 0,
+      },
+    }
   } catch (error) {
     console.error('Failed to get database schema:', error)
     return null
   }
 }
 
-// Execute MongoDB query
+// Execute MongoDB query via HTTP API
 export async function executeMongoQuery(query: {
   collection: string
   operation: 'find' | 'aggregate' | 'count'
@@ -58,15 +88,20 @@ export async function executeMongoQuery(query: {
   limit?: number
 }): Promise<QueryResult> {
   try {
-    if (window.electronAPI?.invoke) {
-      return await window.electronAPI.invoke('db:mongoQuery', query)
+    const result = await databaseAPI.queryMongoDB(query)
+    return {
+      success: result.success,
+      data: result.data,
+      error: result.error,
+      queryType: 'mongodb',
+      query: JSON.stringify(query),
+      executionTime: result.executionTime,
     }
-    throw new Error('Database query not available in this environment')
   } catch (error: any) {
     return {
       success: false,
       data: [],
-      error: error.message,
+      error: error.message || 'Failed to execute MongoDB query',
       queryType: 'mongodb',
       query: JSON.stringify(query),
       executionTime: 0,
@@ -74,18 +109,23 @@ export async function executeMongoQuery(query: {
   }
 }
 
-// Execute InfluxDB Flux query
+// Execute InfluxDB Flux query via HTTP API
 export async function executeInfluxQuery(fluxQuery: string): Promise<QueryResult> {
   try {
-    if (window.electronAPI?.invoke) {
-      return await window.electronAPI.invoke('db:influxQuery', fluxQuery)
+    const result = await databaseAPI.queryInfluxDB(fluxQuery)
+    return {
+      success: result.success,
+      data: result.data,
+      error: result.error,
+      queryType: 'influxdb',
+      query: fluxQuery,
+      executionTime: result.executionTime,
     }
-    throw new Error('Database query not available in this environment')
   } catch (error: any) {
     return {
       success: false,
       data: [],
-      error: error.message,
+      error: error.message || 'Failed to execute InfluxDB query',
       queryType: 'influxdb',
       query: fluxQuery,
       executionTime: 0,

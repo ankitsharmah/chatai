@@ -32,7 +32,7 @@ import {
   searchByPromptEngineering,
   webSearchTool,
 } from './tools'
-import { handleDatabaseQuery, constructMessagesWithDatabaseResults } from './database-integration'
+import { handleDatabaseQuery, constructMessagesWithDatabaseResults, isDatabaseQueryAvailable } from './database-integration'
 
 /**
  * 处理搜索结果并返回模型响应的通用函数
@@ -172,11 +172,14 @@ export async function streamText(
 
     const coreMessages = await convertToModelMessages(messages, { modelSupportVision: model.isSupportVision() })
 
-    // Check if database query is enabled and handle machine data queries
-    if (settingActions.isDatabaseQueryEnabled()) {
+    // Check if database query is enabled and backend server is running
+    const dbAvailable = await isDatabaseQueryAvailable()
+    if (dbAvailable) {
       try {
+        console.log('[StreamText] Database query available, checking if query needs database...')
         const dbResult = await handleDatabaseQuery(model, messages)
         if (dbResult && dbResult.searchResults.length > 0) {
+          console.log('[StreamText] Database query returned results:', dbResult.searchResults.length)
           const toolCallPart: MessageToolCallPart = {
             type: 'tool-call',
             state: 'result',
@@ -201,7 +204,7 @@ export async function streamText(
           })
         }
       } catch (error) {
-        console.error('Database query failed:', error)
+        console.error('[StreamText] Database query failed:', error)
         // Continue with normal flow if database query fails
       }
     }

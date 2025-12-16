@@ -23,3 +23,11 @@ export {
   type DatabaseSchema,
   type QueryResult,
 } from './tools'
+
+// API Client exports
+export {
+  databaseAPI,
+  DatabaseAPIClient,
+  formatQueryResultsForAI,
+  buildDatabaseContextForAI,
+} from './api-client'

@@ -12,6 +12,129 @@ import { getEmbeddingProvider, getRerankProvider, getVisionProvider } from './mo
 
 const log = getLogger('knowledge-base:file-loaders')
 
+// Custom delimiter options for chunking
+interface CustomDelimiterOptions {
+  startIdentifier: string  // e.g., '###' - marks the beginning of a chunk
+  endIdentifier: string    // e.g., '---' - marks the end of a chunk
+  includeDelimiters?: boolean  // whether to include the delimiters in the chunk (default: true)
+}
+
+// Default delimiter options for machine data format
+const DEFAULT_DELIMITER_OPTIONS: CustomDelimiterOptions = {
+  startIdentifier: '###',
+  endIdentifier: '---',
+  includeDelimiters: true,
+}
+
+/**
+ * Check if text should use custom delimiter chunking
+ * Returns true if the text has the pattern of ### ... --- sections
+ */
+function shouldUseCustomDelimiters(text: string, filename: string): boolean {
+  const lowerFilename = filename.toLowerCase()
+  
+  // Only for markdown files
+  if (!lowerFilename.endsWith('.md') && !lowerFilename.endsWith('.markdown')) {
+    return false
+  }
+  
+  // Check for the ### ... --- pattern
+  const hasStartDelimiter = text.match(/^### .+$/gm)
+  const hasEndDelimiter = text.includes('---')
+  
+  if (hasStartDelimiter && hasStartDelimiter.length > 0 && hasEndDelimiter) {
+    log.debug(`[FILE] Detected ${hasStartDelimiter.length} sections with ### and --- delimiters`)
+    return true
+  }
+  
+  return false
+}
+
+/**
+ * Chunk text by custom start and end delimiters
+ * Each chunk contains all text from startIdentifier to endIdentifier (inclusive)
+ */
+function chunkByCustomDelimiters(
+  text: string, 
+  options: CustomDelimiterOptions = DEFAULT_DELIMITER_OPTIONS
+): { text: string }[] {
+  const { startIdentifier, endIdentifier, includeDelimiters = true } = options
+  const chunks: { text: string }[] = []
+  
+  log.debug(`[FILE] Using custom delimiters: start="${startIdentifier}", end="${endIdentifier}"`)
+  
+  const lines = text.split('\n')
+  let currentChunk = ''
+  let inChunk = false
+  let preamble = ''  // Content before the first chunk (optional context)
+  
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const trimmedLine = line.trim()
+    
+    // Check if this line starts with the start identifier
+    const isStartLine = trimmedLine.startsWith(startIdentifier)
+    // Check if this line is the end identifier
+    const isEndLine = trimmedLine === endIdentifier
+    
+    if (isStartLine) {
+      // If we were already in a chunk without proper ending, save it
+      if (inChunk && currentChunk.trim()) {
+        const chunkContent = preamble 
+          ? `${preamble}\n\n${currentChunk.trim()}`
+          : currentChunk.trim()
+        chunks.push({ text: chunkContent })
+        currentChunk = ''
+      }
+      
+      // Start a new chunk
+      inChunk = true
+      if (includeDelimiters) {
+        currentChunk = line + '\n'
+      } else {
+        currentChunk = ''
+      }
+    } else if (isEndLine && inChunk) {
+      // End of current chunk
+      if (includeDelimiters) {
+        currentChunk += line
+      }
+      
+      // Save the completed chunk
+      if (currentChunk.trim()) {
+        const chunkContent = preamble 
+          ? `${preamble}\n\n${currentChunk.trim()}`
+          : currentChunk.trim()
+        chunks.push({ text: chunkContent })
+      }
+      
+      currentChunk = ''
+      inChunk = false
+    } else if (inChunk) {
+      // Inside a chunk, accumulate content
+      currentChunk += line + '\n'
+    } else {
+      // Before first chunk - this is the preamble
+      if (trimmedLine) {
+        preamble += (preamble ? '\n' : '') + line
+      }
+    }
+  }
+  
+  // Handle case where last chunk wasn't properly closed
+  if (inChunk && currentChunk.trim()) {
+    const chunkContent = preamble 
+      ? `${preamble}\n\n${currentChunk.trim()}`
+      : currentChunk.trim()
+    chunks.push({ text: chunkContent })
+  }
+  
+  log.debug(`[FILE] Created ${chunks.length} custom delimiter chunks`)
+  return chunks
+}
+
+// Parse file to MDocument based on file type
+
 // Parse file to MDocument based on file type
 async function parseFileToDocument(
   filePath: string,
@@ -85,15 +208,27 @@ export async function processFileWithMastra(
     const currentChunkCount = (fileRecord.rows[0]?.chunk_count as number) || 0
     const currentTotalChunks = (fileRecord.rows[0]?.total_chunks as number) || 0
 
-    // 1. Parse file to get all chunks
+    // 1. Parse file to get content
     const doc = await parseFileToDocument(filePath, fileMeta, kbId)
 
-    // 2. Chunking
-    const allChunks = await doc.chunk({
-      strategy: 'recursive',
-      size: 512,
-      overlap: 50,
-    })
+    // 2. Chunking - Check if we should use custom delimiter chunking
+    let allChunks: { text: string }[]
+    
+    // Get the raw text content for checking custom delimiters
+    const rawContent = doc.getDocs().map((d: any) => d.text || d.pageContent || '').join('\n')
+    
+    if (shouldUseCustomDelimiters(rawContent, fileMeta.filename)) {
+      // Use custom delimiter chunking (### ... ---)
+      log.debug(`[FILE] Using custom delimiter chunking for ${fileMeta.filename}`)
+      allChunks = chunkByCustomDelimiters(rawContent, DEFAULT_DELIMITER_OPTIONS)
+    } else {
+      // Use default recursive chunking
+      allChunks = await doc.chunk({
+        strategy: 'recursive',
+        size: 512,
+        overlap: 50,
+      })
+    }
 
     if (!allChunks || allChunks.length === 0) {
       // throw new Error('No chunks generated from document')

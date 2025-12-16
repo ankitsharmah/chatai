@@ -78,7 +78,21 @@ async function getAllChunks(): Promise<StoredChunk[]> {
 }
 
 // Chunking mode options
-type ChunkingMode = 'default' | 'markdown-sections' | 'markdown-h2' | 'markdown-h3'
+type ChunkingMode = 'default' | 'markdown-sections' | 'markdown-h2' | 'markdown-h3' | 'custom-delimiters'
+
+// Custom delimiter options for chunking
+interface CustomDelimiterOptions {
+  startIdentifier: string  // e.g., '###' - marks the beginning of a chunk
+  endIdentifier: string    // e.g., '---' - marks the end of a chunk
+  includeDelimiters?: boolean  // whether to include the delimiters in the chunk (default: true)
+}
+
+// Default delimiter options for machine data format
+const DEFAULT_DELIMITER_OPTIONS: CustomDelimiterOptions = {
+  startIdentifier: '###',
+  endIdentifier: '---',
+  includeDelimiters: true,
+}
 
 // Detect the best chunking mode based on content
 function detectChunkingMode(text: string, filename: string): ChunkingMode {
@@ -86,6 +100,19 @@ function detectChunkingMode(text: string, filename: string): ChunkingMode {
   
   // If it's a markdown file, check for section headers
   if (lowerFilename.endsWith('.md') || lowerFilename.endsWith('.markdown')) {
+    // Check for custom delimiter pattern (### ... ---) - like machine data format
+    const hasStartDelimiter = text.match(/^### .+$/gm)
+    const hasEndDelimiter = text.includes('---')
+    if (hasStartDelimiter && hasStartDelimiter.length > 1 && hasEndDelimiter) {
+      // Count if the pattern ### ... --- appears multiple times
+      const delimiterPattern = /^###[\s\S]*?---$/gm
+      const matches = text.match(delimiterPattern)
+      if (matches && matches.length > 0) {
+        console.log(`[WebKB:chunkText] Detected ${hasStartDelimiter.length} sections with ### and --- delimiters, using custom-delimiters mode`)
+        return 'custom-delimiters'
+      }
+    }
+    
     // Check for ### headers (H3) - like your machine data format
     const h3Matches = text.match(/^### .+$/gm)
     if (h3Matches && h3Matches.length > 1) {
@@ -102,6 +129,103 @@ function detectChunkingMode(text: string, filename: string): ChunkingMode {
   }
   
   return 'default'
+}
+
+/**
+ * Chunk text by custom start and end delimiters
+ * Each chunk contains all text from startIdentifier to endIdentifier (inclusive)
+ * 
+ * Example with startIdentifier='###' and endIdentifier='---':
+ * Input:
+ *   ### - Machine A : 2025-11-01
+ *   MTBF 00:00:00 represents...
+ *   ---
+ *   ### - Machine B : 2025-11-02
+ *   MTBF 00:44:31 represents...
+ *   ---
+ * 
+ * Output chunks:
+ *   ["### - Machine A : 2025-11-01\nMTBF 00:00:00 represents...\n---",
+ *    "### - Machine B : 2025-11-02\nMTBF 00:44:31 represents...\n---"]
+ */
+function chunkByCustomDelimiters(
+  text: string, 
+  options: CustomDelimiterOptions = DEFAULT_DELIMITER_OPTIONS
+): string[] {
+  const { startIdentifier, endIdentifier, includeDelimiters = true } = options
+  const chunks: string[] = []
+  
+  console.log(`[WebKB:chunkByCustomDelimiters] Using startIdentifier: "${startIdentifier}", endIdentifier: "${endIdentifier}"`)
+  
+  const lines = text.split('\n')
+  let currentChunk = ''
+  let inChunk = false
+  let preamble = ''  // Content before the first chunk (optional context)
+  
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const trimmedLine = line.trim()
+    
+    // Check if this line starts with the start identifier
+    const isStartLine = trimmedLine.startsWith(startIdentifier)
+    // Check if this line is the end identifier
+    const isEndLine = trimmedLine === endIdentifier
+    
+    if (isStartLine) {
+      // If we were already in a chunk without proper ending, save it
+      if (inChunk && currentChunk.trim()) {
+        const chunkContent = preamble 
+          ? `${preamble}\n\n${currentChunk.trim()}`
+          : currentChunk.trim()
+        chunks.push(chunkContent)
+        currentChunk = ''
+      }
+      
+      // Start a new chunk
+      inChunk = true
+      if (includeDelimiters) {
+        currentChunk = line + '\n'
+      } else {
+        // Skip the start delimiter line itself, but keep content after it
+        currentChunk = ''
+      }
+    } else if (isEndLine && inChunk) {
+      // End of current chunk
+      if (includeDelimiters) {
+        currentChunk += line
+      }
+      
+      // Save the completed chunk
+      if (currentChunk.trim()) {
+        const chunkContent = preamble 
+          ? `${preamble}\n\n${currentChunk.trim()}`
+          : currentChunk.trim()
+        chunks.push(chunkContent)
+      }
+      
+      currentChunk = ''
+      inChunk = false
+    } else if (inChunk) {
+      // Inside a chunk, accumulate content
+      currentChunk += line + '\n'
+    } else {
+      // Before first chunk - this is the preamble (optional context like document title)
+      if (trimmedLine) {
+        preamble += (preamble ? '\n' : '') + line
+      }
+    }
+  }
+  
+  // Handle case where last chunk wasn't properly closed with end identifier
+  if (inChunk && currentChunk.trim()) {
+    const chunkContent = preamble 
+      ? `${preamble}\n\n${currentChunk.trim()}`
+      : currentChunk.trim()
+    chunks.push(chunkContent)
+  }
+  
+  console.log(`[WebKB:chunkByCustomDelimiters] Created ${chunks.length} chunks`)
+  return chunks
 }
 
 // Chunk markdown by section headers (keeps each section intact)
@@ -161,7 +285,14 @@ function chunkByMarkdownSections(text: string, headerLevel: 'h2' | 'h3'): string
 }
 
 // Main chunking function with mode support
-function chunkText(text: string, chunkSize = 512, overlap = 50, filename = ''): string[] {
+// Optional delimiterOptions parameter allows custom start/end delimiters
+function chunkText(
+  text: string, 
+  chunkSize = 512, 
+  overlap = 50, 
+  filename = '',
+  delimiterOptions?: CustomDelimiterOptions
+): string[] {
   console.log(`[WebKB:chunkText] Input text length: ${text?.length || 0}, filename: ${filename}`)
   
   if (!text || text.trim().length === 0) {
@@ -169,13 +300,23 @@ function chunkText(text: string, chunkSize = 512, overlap = 50, filename = ''): 
     return []
   }
 
-  // Auto-detect chunking mode based on content
-  const mode = detectChunkingMode(text, filename)
+  // If custom delimiter options are provided, use custom-delimiters mode
+  let mode: ChunkingMode
+  if (delimiterOptions) {
+    mode = 'custom-delimiters'
+    console.log(`[WebKB:chunkText] Using custom delimiters: start="${delimiterOptions.startIdentifier}", end="${delimiterOptions.endIdentifier}"`)
+  } else {
+    // Auto-detect chunking mode based on content
+    mode = detectChunkingMode(text, filename)
+  }
   console.log(`[WebKB:chunkText] Using chunking mode: ${mode}`)
   
   let chunks: string[] = []
   
-  if (mode === 'markdown-h3') {
+  if (mode === 'custom-delimiters') {
+    chunks = chunkByCustomDelimiters(text, delimiterOptions || DEFAULT_DELIMITER_OPTIONS)
+    console.log(`[WebKB:chunkText] Created ${chunks.length} custom delimiter chunks`)
+  } else if (mode === 'markdown-h3') {
     chunks = chunkByMarkdownSections(text, 'h3')
     console.log(`[WebKB:chunkText] Created ${chunks.length} H3 section chunks`)
   } else if (mode === 'markdown-h2') {
