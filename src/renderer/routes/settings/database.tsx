@@ -1,4 +1,18 @@
-import { Box, Button, Card, Flex, Stack, Switch, Text, TextInput, Title, Divider, Badge, LoadingOverlay, Alert } from '@mantine/core'
+import {
+  Box,
+  Button,
+  Card,
+  Flex,
+  Stack,
+  Switch,
+  Text,
+  TextInput,
+  Title,
+  Divider,
+  Badge,
+  LoadingOverlay,
+  Alert,
+} from '@mantine/core'
 import { IconDatabase, IconPlugConnected, IconPlugConnectedX, IconRefresh } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useState } from 'react'
@@ -83,7 +97,9 @@ function DatabaseSettingsComponent() {
         </Flex>
 
         <Text c="dimmed" size="sm">
-          {t('Connect to MongoDB and InfluxDB to query machine data directly from chat. When enabled, the AI will automatically detect when to query your databases based on your questions.')}
+          {t(
+            'Connect to MongoDB and InfluxDB to query machine data directly from chat. When enabled, the AI will automatically detect when to query your databases based on your questions.'
+          )}
         </Text>
 
         {/* Main Toggle */}
@@ -95,11 +111,7 @@ function DatabaseSettingsComponent() {
                 {t('Allow AI to query MongoDB and InfluxDB for machine data')}
               </Text>
             </Box>
-            <Switch
-              size="lg"
-              checked={enabled}
-              onChange={toggleEnabled}
-            />
+            <Switch size="lg" checked={enabled} onChange={toggleEnabled} />
           </Flex>
         </Card>
 
@@ -129,11 +141,7 @@ function DatabaseSettingsComponent() {
                       color={status.mongodb.connected ? 'green' : 'gray'}
                       variant="light"
                       leftSection={
-                        status.mongodb.connected ? (
-                          <IconPlugConnected size={12} />
-                        ) : (
-                          <IconPlugConnectedX size={12} />
-                        )
+                        status.mongodb.connected ? <IconPlugConnected size={12} /> : <IconPlugConnectedX size={12} />
                       }
                     >
                       {status.mongodb.connected ? t('Connected') : t('Not Connected')}
@@ -179,11 +187,7 @@ function DatabaseSettingsComponent() {
                       color={status.influxdb.connected ? 'green' : 'gray'}
                       variant="light"
                       leftSection={
-                        status.influxdb.connected ? (
-                          <IconPlugConnected size={12} />
-                        ) : (
-                          <IconPlugConnectedX size={12} />
-                        )
+                        status.influxdb.connected ? <IconPlugConnected size={12} /> : <IconPlugConnectedX size={12} />
                       }
                     >
                       {status.influxdb.connected ? t('Connected') : t('Not Connected')}
@@ -223,14 +227,20 @@ function DatabaseSettingsComponent() {
             <Card withBorder p="md" bg="var(--mantine-color-gray-light)">
               <Stack gap="xs">
                 <Text fw={500}>{t('How to Use')}</Text>
-                <Text size="sm">
-                  {t('Once enabled, simply ask questions about your machine data in chat:')}
-                </Text>
+                <Text size="sm">{t('Once enabled, simply ask questions about your machine data in chat:')}</Text>
                 <Stack gap="xs" pl="md">
-                  <Text size="sm" c="dimmed">• "What is the current status of machine M001?"</Text>
-                  <Text size="sm" c="dimmed">• "Show me temperature readings from the last hour"</Text>
-                  <Text size="sm" c="dimmed">• "How many machines are currently running?"</Text>
-                  <Text size="sm" c="dimmed">• "What was the average power consumption yesterday?"</Text>
+                  <Text size="sm" c="dimmed">
+                    • "What is the current status of machine M001?"
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    • "Show me temperature readings from the last hour"
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    • "How many machines are currently running?"
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    • "What was the average power consumption yesterday?"
+                  </Text>
                 </Stack>
                 <Text size="sm" mt="xs">
                   {t('The AI will automatically detect when to query MongoDB or InfluxDB based on your question.')}
@@ -245,7 +255,9 @@ function DatabaseSettingsComponent() {
 }
 
 export const Route = createFileRoute('/settings/database')({
-  component: DatabaseSettingsComponent,
+  component: RouteComponent,
 })
 
-export { DatabaseSettingsComponent as RouteComponent }
+export function RouteComponent() {
+  return <DatabaseSettingsComponent />
+}
