@@ -140,7 +140,8 @@ export function settings(): Settings {
       enabledBuiltinServers: [],
     },
     databaseQuery: {
-      enabled: false,
+      enabled: true, // Enable database queries by default
+      companyId: '69158471b2cd8098891d7228', // Default company ID filter
       mongodb: {
         enabled: true,
       },

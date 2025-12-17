@@ -21,6 +21,7 @@ export interface DatabaseSchema {
   config: {
     mongodbEnabled: boolean
     influxdbEnabled: boolean
+    companyId?: string // Company ID for filtering queries
   }
 }
 
@@ -101,8 +102,14 @@ export const queryMongoDBTool = tool({
   inputSchema: z.object({
     collection: z.string().describe('The MongoDB collection name to query'),
     operation: z.enum(['find', 'aggregate', 'count']).describe('The operation to perform'),
-    filter: z.record(z.string(), z.any()).optional().describe('Filter criteria for find/count operations (MongoDB query syntax)'),
-    pipeline: z.array(z.record(z.string(), z.any())).optional().describe('Aggregation pipeline for aggregate operations'),
+    filter: z
+      .record(z.string(), z.any())
+      .optional()
+      .describe('Filter criteria for find/count operations (MongoDB query syntax)'),
+    pipeline: z
+      .array(z.record(z.string(), z.any()))
+      .optional()
+      .describe('Aggregation pipeline for aggregate operations'),
     projection: z.record(z.string(), z.any()).optional().describe('Fields to include/exclude in results'),
     sort: z.record(z.string(), z.any()).optional().describe('Sort order for results'),
     limit: z.number().optional().describe('Maximum number of results to return'),
@@ -117,7 +124,11 @@ export const queryMongoDBTool = tool({
 export const queryInfluxDBTool = tool({
   description: `Query InfluxDB time-series database to retrieve machine metrics and sensor data. Use this when the user asks about real-time data, metrics over time, sensor readings, trends, averages, or any time-based machine data. Write queries in Flux query language.`,
   inputSchema: z.object({
-    fluxQuery: z.string().describe('The Flux query to execute. Example: from(bucket:"machine_data") |> range(start: -1h) |> filter(fn: (r) => r._measurement == "temperature")'),
+    fluxQuery: z
+      .string()
+      .describe(
+        'The Flux query to execute. Example: from(bucket:"machine_data") |> range(start: -1h) |> filter(fn: (r) => r._measurement == "temperature")'
+      ),
   }),
   execute: async (input) => {
     const result = await executeInfluxQuery(input.fluxQuery)
@@ -147,16 +158,30 @@ export function getDatabaseToolSet() {
 // ============ Prompt Helpers ============
 
 export function constructDatabaseQuerySystemPrompt(schema: DatabaseSchema | null): string {
-  const mongoCollections = schema?.mongodb?.collections
-    ?.map((c) => `  - ${c.name}: fields [${c.sampleFields.join(', ')}]`)
-    .join('\n') || '  No collections available'
-    
-  const influxMeasurements = schema?.influxdb?.measurements
-    ?.map((m) => `  - ${m.name}: tags [${m.tags.join(', ')}], fields [${m.fields.join(', ')}]${m.description ? ` - ${m.description}` : ''}`)
-    .join('\n') || '  No measurements available'
+  const mongoCollections =
+    schema?.mongodb?.collections?.map((c) => `  - ${c.name}: fields [${c.sampleFields.join(', ')}]`).join('\n') ||
+    '  No collections available'
+
+  const influxMeasurements =
+    schema?.influxdb?.measurements
+      ?.map(
+        (m) =>
+          `  - ${m.name}: tags [${m.tags.join(', ')}], fields [${m.fields.join(', ')}]${
+            m.description ? ` - ${m.description}` : ''
+          }`
+      )
+      .join('\n') || '  No measurements available'
+
+  const companyIdNote = schema?.config?.companyId
+    ? `\n\n**IMPORTANT: Company Filter Active**
+All database queries are automatically filtered for companyId: "${schema.config.companyId}".
+You do NOT need to add companyId to your queries - it is applied automatically.
+All data returned will belong to this company only.`
+    : ''
 
   return `
 You have access to machine databases that contain operational and sensor data:
+${companyIdNote}
 
 **MongoDB Collections** (for document/configuration data):
 ${mongoCollections}
@@ -166,10 +191,11 @@ ${influxMeasurements}
 
 When users ask about machine data:
 1. First determine which database is appropriate:
-   - MongoDB: for configurations, logs, events, machine info, historical records
-   - InfluxDB: for metrics, sensor readings, time-series data, trends, real-time values
+   - MongoDB: for configurations, logs, events, machine info, historical records, users, assets, work orders
+   - InfluxDB: for metrics, sensor readings, time-series data, trends, real-time values, temperature, pressure
 2. Use the appropriate query tool to fetch the data
 3. Present the results in a clear, formatted way
+4. ALWAYS base your response ONLY on the actual data from the database - do not make up information
 
 For InfluxDB queries, use Flux syntax. Example:
 \`\`\`flux
@@ -180,6 +206,7 @@ from(bucket: "machine_data")
 \`\`\`
 
 For MongoDB queries, use the structured query format with collection, operation, and filter.
+Note: companyId filtering is applied automatically to all queries.
 `.trim()
 }
 
@@ -208,23 +235,25 @@ You MUST answer with a JSON object that matches the JSON schema above.
 
 // Format database results for display
 export function formatDatabaseResults(results: QueryResult[]): string {
-  return results.map((result, index) => {
-    if (!result.success) {
-      return `[Database Query ${index + 1} - ${result.queryType.toUpperCase()} - ERROR]
+  return results
+    .map((result, index) => {
+      if (!result.success) {
+        return `[Database Query ${index + 1} - ${result.queryType.toUpperCase()} - ERROR]
 Error: ${result.error}
 [End Query ${index + 1}]`
-    }
-    
-    const dataPreview = result.data.slice(0, 10) // Limit preview
-    const hasMore = result.data.length > 10
-    
-    return `[Database Query ${index + 1} - ${result.queryType.toUpperCase()} - ${result.executionTime}ms]
+      }
+
+      const dataPreview = result.data.slice(0, 10) // Limit preview
+      const hasMore = result.data.length > 10
+
+      return `[Database Query ${index + 1} - ${result.queryType.toUpperCase()} - ${result.executionTime}ms]
 Query: ${result.query}
 Results (${result.data.length} records${hasMore ? ', showing first 10' : ''}):
 ${JSON.stringify(dataPreview, null, 2)}
 ${hasMore ? `... and ${result.data.length - 10} more records` : ''}
 [End Query ${index + 1}]`
-  }).join('\n\n')
+    })
+    .join('\n\n')
 }
 
 // Answer prompt when database results are available
@@ -232,20 +261,26 @@ export function answerWithDatabaseResults(): string {
   return `
 You are an expert data analyst assistant with access to machine databases. You have been provided with query results from MongoDB and/or InfluxDB.
 
-Your goals:
-- Analyze the database results thoroughly
-- Provide accurate, data-driven responses
-- Present numbers and statistics clearly
-- Highlight important trends or anomalies
-- Use tables or lists for clarity when appropriate
+**CRITICAL RULES:**
+1. Base your response ONLY on the provided database results - do not make up information
+2. If the data is insufficient or empty, say so clearly
+3. Do not fabricate data that isn't in the results
+4. If asked about something not in the results, acknowledge the limitation
 
-Response rules:
-- Base your response ONLY on the provided data
-- If the data is insufficient, acknowledge this and suggest what additional queries might help
-- Format numbers appropriately (units, decimal places)
-- For time-series data, mention the time range and any trends
-- Unless the user requests otherwise, respond in the same language as their query
-- Do not fabricate data that isn't in the results
+**Response Guidelines:**
+- Analyze the database results thoroughly and accurately
+- Provide data-driven responses with specific numbers from the results
+- Present information clearly using tables, lists, or bullet points
+- Format numbers appropriately (with units, decimal places)
+- For time-series data, mention the time range and trends
+- Highlight important findings or anomalies
+- Respond in the same language as the user's query
+
+**Data Presentation:**
+- When showing multiple records, use a table format if appropriate
+- Summarize large datasets with counts and key statistics
+- Quote exact values when precision matters
+- Group related data logically
 
 Present the information in a clear, professional manner suitable for technical and non-technical audiences.
 `.trim()

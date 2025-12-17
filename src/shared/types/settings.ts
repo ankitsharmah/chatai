@@ -207,17 +207,22 @@ const MCPSettingsSchema = z.object({
 // Database Query Settings Schema
 const DatabaseSettingsSchema = z.object({
   enabled: z.boolean().default(false),
-  mongodb: z.object({
-    enabled: z.boolean().default(false),
-    uri: z.string().optional(),
-    database: z.string().optional(),
-  }).optional(),
-  influxdb: z.object({
-    enabled: z.boolean().default(false),
-    url: z.string().optional(),
-    org: z.string().optional(),
-    bucket: z.string().optional(),
-  }).optional(),
+  companyId: z.string().optional(), // Company ID for filtering all queries
+  mongodb: z
+    .object({
+      enabled: z.boolean().default(false),
+      uri: z.string().optional(),
+      database: z.string().optional(),
+    })
+    .optional(),
+  influxdb: z
+    .object({
+      enabled: z.boolean().default(false),
+      url: z.string().optional(),
+      org: z.string().optional(),
+      bucket: z.string().optional(),
+    })
+    .optional(),
 })
 
 export enum Theme {

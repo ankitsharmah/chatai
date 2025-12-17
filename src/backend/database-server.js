@@ -27,6 +27,8 @@ const config = {
     bucket: process.env.INFLUXDB_BUCKET || 'machine_data',
   },
   port: process.env.DB_SERVER_PORT || 3456,
+  // Default company ID - automatically filters all database queries
+  companyId: process.env.COMPANY_ID || '69158471b2cd8098891d7228',
 }
 
 // ============ MongoDB Connection ============
@@ -78,7 +80,25 @@ app.get('/api/config', (req, res) => {
       org: config.influxdb.org,
       bucket: config.influxdb.bucket,
     },
+    companyId: config.companyId,
   })
+})
+
+// Set company ID filter
+app.post('/api/config/companyId', (req, res) => {
+  const { companyId } = req.body
+  if (companyId) {
+    config.companyId = companyId
+    console.log(`✅ Company ID updated to: ${companyId}`)
+    res.json({ success: true, companyId })
+  } else {
+    res.json({ success: false, message: 'companyId is required' })
+  }
+})
+
+// Get current company ID
+app.get('/api/config/companyId', (req, res) => {
+  res.json({ companyId: config.companyId })
 })
 
 // Test MongoDB connection
@@ -95,6 +115,7 @@ app.get('/api/test/mongodb', async (req, res) => {
       message: 'MongoDB connection successful',
       database: config.mongodb.database,
       collections: collections.map((c) => c.name),
+      companyId: config.companyId,
     })
   } catch (error) {
     console.error('MongoDB connection test failed:', error)
@@ -216,11 +237,20 @@ app.post('/api/query/mongodb', async (req, res) => {
     const db = await getMongoDb()
     const col = db.collection(collection)
 
+    // Automatically inject companyId filter
+    let effectiveFilter = filter || {}
+    if (config.companyId) {
+      effectiveFilter = {
+        ...effectiveFilter,
+        companyId: config.companyId,
+      }
+    }
+
     let result
 
     switch (operation) {
       case 'find':
-        let cursor = col.find(filter || {})
+        let cursor = col.find(effectiveFilter)
         if (projection) cursor = cursor.project(projection)
         if (sort) cursor = cursor.sort(sort)
         if (limit) cursor = cursor.limit(limit)
@@ -228,11 +258,16 @@ app.post('/api/query/mongodb', async (req, res) => {
         break
 
       case 'aggregate':
-        result = await col.aggregate(pipeline || []).toArray()
+        // Inject companyId match at the beginning of pipeline
+        let effectivePipeline = pipeline || []
+        if (config.companyId) {
+          effectivePipeline = [{ $match: { companyId: config.companyId } }, ...effectivePipeline]
+        }
+        result = await col.aggregate(effectivePipeline).toArray()
         break
 
       case 'count':
-        const count = await col.countDocuments(filter || {})
+        const count = await col.countDocuments(effectiveFilter)
         result = [{ count }]
         break
 
@@ -240,12 +275,15 @@ app.post('/api/query/mongodb', async (req, res) => {
         throw new Error(`Unsupported operation: ${operation}`)
     }
 
+    console.log(`✅ MongoDB query with companyId: ${config.companyId}, results: ${result.length}`)
+
     res.json({
       success: true,
       data: result,
       queryType: 'mongodb',
       collection,
       operation,
+      appliedCompanyId: config.companyId,
       executionTime: Date.now() - startTime,
     })
   } catch (error) {
@@ -269,8 +307,20 @@ app.post('/api/query/influxdb', async (req, res) => {
     const queryApi = getInfluxQueryApi()
     const result = []
 
+    // Inject companyId filter into Flux query if configured
+    let effectiveQuery = fluxQuery
+    if (config.companyId && !fluxQuery.includes('companyId')) {
+      // Insert companyId filter after the range statement
+      effectiveQuery = fluxQuery.replace(
+        /(\|>\s*range\([^)]+\))/,
+        `$1\n  |> filter(fn: (r) => r["companyId"] == "${config.companyId}")`
+      )
+    }
+
+    console.log(`✅ InfluxDB query with companyId: ${config.companyId}`)
+
     await new Promise((resolve, reject) => {
-      queryApi.queryRows(fluxQuery, {
+      queryApi.queryRows(effectiveQuery, {
         next(row, tableMeta) {
           result.push(tableMeta.toObject(row))
         },
@@ -287,6 +337,7 @@ app.post('/api/query/influxdb', async (req, res) => {
       success: true,
       data: result,
       queryType: 'influxdb',
+      appliedCompanyId: config.companyId,
       executionTime: Date.now() - startTime,
     })
   } catch (error) {

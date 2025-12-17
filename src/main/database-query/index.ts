@@ -21,22 +21,29 @@ interface DatabaseConfig {
     bucket: string
     enabled: boolean
   }
+  companyId: string // Company ID for filtering all queries
 }
 
 // Default configuration - you can update these or load from settings
 const config: DatabaseConfig = {
   mongodb: {
-    uri: process.env.MONGODB_URI || 'mongodb+srv://cmms:arzr5IaiTrqZAsWo@cluster0.kgz8fmg.mongodb.net/devTestDB?retryWrites=true&w=majority&appName=Cluster0',
+    uri:
+      process.env.MONGODB_URI ||
+      'mongodb+srv://cmms:arzr5IaiTrqZAsWo@cluster0.kgz8fmg.mongodb.net/devTestDB?retryWrites=true&w=majority&appName=Cluster0',
     database: process.env.MONGODB_DATABASE || 'devTestDB',
     enabled: true,
   },
   influxdb: {
     url: process.env.INFLUXDB_URL || 'http://34.131.142.198:8086',
-    token: process.env.INFLUXDB_TOKEN || 'urenrWHn_HwwhZr2HIpl1T_M1r8xqzTIb8wG5mNapNW4kQgu6qCvb6zFbVzemwrKSpBPY4NtNBg89XwZX_A8Yw==',
+    token:
+      process.env.INFLUXDB_TOKEN ||
+      'urenrWHn_HwwhZr2HIpl1T_M1r8xqzTIb8wG5mNapNW4kQgu6qCvb6zFbVzemwrKSpBPY4NtNBg89XwZX_A8Yw==',
     org: process.env.INFLUXDB_ORG || 'Swayatt',
     bucket: process.env.INFLUXDB_BUCKET || 'machine_data',
     enabled: true,
   },
+  // Default company ID - automatically filters all database queries
+  companyId: process.env.COMPANY_ID || '69158471b2cd8098891d7228',
 }
 
 // ============ MongoDB Connection ============
@@ -94,7 +101,7 @@ async function discoverMongoSchema(): Promise<DatabaseSchema['mongodb']> {
   try {
     const db = await getMongoDb()
     const collections = await db.listCollections().toArray()
-    
+
     const collectionSchemas = await Promise.all(
       collections.map(async (col) => {
         const collection = db.collection(col.name)
@@ -106,7 +113,7 @@ async function discoverMongoSchema(): Promise<DatabaseSchema['mongodb']> {
         }
       })
     )
-    
+
     return { collections: collectionSchemas }
   } catch (error) {
     log.error('Failed to discover MongoDB schema:', error)
@@ -157,40 +164,56 @@ async function executeMongoQuery(query: {
   limit?: number
 }): Promise<QueryResult> {
   const startTime = Date.now()
-  
+
   try {
     const db = await getMongoDb()
     const collection = db.collection(query.collection)
-    
+
+    // Automatically inject companyId filter for all queries
+    let effectiveFilter = query.filter || {}
+    if (config.companyId) {
+      effectiveFilter = {
+        ...effectiveFilter,
+        companyId: config.companyId,
+      }
+    }
+
     let result: any[]
-    
+
     switch (query.operation) {
       case 'find':
-        let cursor = collection.find(query.filter || {})
+        let cursor = collection.find(effectiveFilter)
         if (query.projection) cursor = cursor.project(query.projection)
         if (query.sort) cursor = cursor.sort(query.sort)
         if (query.limit) cursor = cursor.limit(query.limit)
         result = await cursor.toArray()
         break
-        
+
       case 'aggregate':
-        result = await collection.aggregate(query.pipeline || []).toArray()
+        // Inject companyId match at the beginning of pipeline
+        let effectivePipeline = query.pipeline || []
+        if (config.companyId) {
+          effectivePipeline = [{ $match: { companyId: config.companyId } }, ...effectivePipeline]
+        }
+        result = await collection.aggregate(effectivePipeline).toArray()
         break
-        
+
       case 'count':
-        const count = await collection.countDocuments(query.filter || {})
+        const count = await collection.countDocuments(effectiveFilter)
         result = [{ count }]
         break
-        
+
       default:
         throw new Error(`Unsupported operation: ${query.operation}`)
     }
-    
+
+    log.info(`MongoDB query executed with companyId filter: ${config.companyId}`)
+
     return {
       success: true,
       data: result,
       queryType: 'mongodb',
-      query: JSON.stringify(query),
+      query: JSON.stringify({ ...query, appliedCompanyId: config.companyId }),
       executionTime: Date.now() - startTime,
     }
   } catch (error: any) {
@@ -208,13 +231,25 @@ async function executeMongoQuery(query: {
 
 async function executeInfluxQuery(fluxQuery: string): Promise<QueryResult> {
   const startTime = Date.now()
-  
+
   try {
     const queryApi = getInfluxQueryApi()
     const result: any[] = []
-    
+
+    // Inject companyId filter into Flux query if configured
+    let effectiveQuery = fluxQuery
+    if (config.companyId && !fluxQuery.includes('companyId')) {
+      // Insert companyId filter after the range statement
+      effectiveQuery = fluxQuery.replace(
+        /(\|>\s*range\([^)]+\))/,
+        `$1\n  |> filter(fn: (r) => r["companyId"] == "${config.companyId}")`
+      )
+    }
+
+    log.info(`InfluxDB query with companyId filter: ${config.companyId}`)
+
     await new Promise<void>((resolve, reject) => {
-      queryApi.queryRows(fluxQuery, {
+      queryApi.queryRows(effectiveQuery, {
         next(row, tableMeta) {
           const record = tableMeta.toObject(row)
           result.push(record)
@@ -227,12 +262,12 @@ async function executeInfluxQuery(fluxQuery: string): Promise<QueryResult> {
         },
       })
     })
-    
+
     return {
       success: true,
       data: result,
       queryType: 'influxdb',
-      query: fluxQuery,
+      query: effectiveQuery,
       executionTime: Date.now() - startTime,
     }
   } catch (error: any) {
@@ -267,13 +302,14 @@ export function registerDatabaseQueryHandlers() {
         config.mongodb.enabled ? discoverMongoSchema() : { collections: [] },
         config.influxdb.enabled ? discoverInfluxSchema() : { measurements: [] },
       ])
-      
+
       return {
         mongodb: mongoSchema,
         influxdb: influxSchema,
         config: {
           mongodbEnabled: config.mongodb.enabled,
           influxdbEnabled: config.influxdb.enabled,
+          companyId: config.companyId, // Include companyId for AI context
         },
       }
     } catch (error: any) {
@@ -281,7 +317,19 @@ export function registerDatabaseQueryHandlers() {
       throw error
     }
   })
-  
+
+  // Set company ID filter
+  ipcMain.handle('db:setCompanyId', async (_event, companyId: string) => {
+    config.companyId = companyId
+    log.info(`Company ID updated to: ${companyId}`)
+    return { success: true, companyId }
+  })
+
+  // Get current company ID
+  ipcMain.handle('db:getCompanyId', async () => {
+    return config.companyId
+  })
+
   // Execute MongoDB query
   ipcMain.handle('db:mongoQuery', async (_event, query) => {
     if (!config.mongodb.enabled) {
@@ -289,7 +337,7 @@ export function registerDatabaseQueryHandlers() {
     }
     return executeMongoQuery(query)
   })
-  
+
   // Execute InfluxDB query
   ipcMain.handle('db:influxQuery', async (_event, fluxQuery: string) => {
     if (!config.influxdb.enabled) {
@@ -297,7 +345,7 @@ export function registerDatabaseQueryHandlers() {
     }
     return executeInfluxQuery(fluxQuery)
   })
-  
+
   // Update database configuration
   ipcMain.handle('db:updateConfig', async (_event, newConfig: Partial<DatabaseConfig>) => {
     if (newConfig.mongodb) {
@@ -317,7 +365,7 @@ export function registerDatabaseQueryHandlers() {
     }
     return { success: true }
   })
-  
+
   // Get current configuration (without sensitive data)
   ipcMain.handle('db:getConfig', async () => {
     return {
@@ -335,7 +383,7 @@ export function registerDatabaseQueryHandlers() {
       },
     }
   })
-  
+
   // Test database connections
   ipcMain.handle('db:testConnection', async (_event, dbType: 'mongodb' | 'influxdb') => {
     try {
@@ -349,8 +397,12 @@ export function registerDatabaseQueryHandlers() {
         await new Promise<void>((resolve, reject) => {
           queryApi.queryRows('buckets()', {
             next() {},
-            error(e) { reject(e) },
-            complete() { resolve() },
+            error(e) {
+              reject(e)
+            },
+            complete() {
+              resolve()
+            },
           })
         })
         return { success: true, message: 'InfluxDB connection successful' }
@@ -359,7 +411,7 @@ export function registerDatabaseQueryHandlers() {
       return { success: false, message: error.message }
     }
   })
-  
+
   log.info('Database query handlers registered')
 }
 
